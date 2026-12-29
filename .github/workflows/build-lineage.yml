@@ -1,0 +1,326 @@
+name: Build LineageOS 20 (S681LN)
+
+# Free GitHub-hosted runner budget (ubuntu-22.04):
+#   4 vCPU, 16 GB RAM, ~58 GB free on / after cleanup, ~66 GB free on /mnt.
+# The source tree lives on / (root disk), out/ is placed on /mnt so both disks
+# are used. Images are built one target at a time and uploaded immediately,
+# so finished images survive even if a later step hits the disk or 6 h limit.
+#
+# This does NOT persist out/ between runs (far too large for actions/cache).
+# A second run reuses only ccache, so run 1 is the slow one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      make_jobs:
+        description: "Parallel make jobs"
+        type: string
+        default: "4"
+      device_ref:
+        description: "device_itel_S681LN branch or tag"
+        type: string
+        default: "main"
+      vendor_ref:
+        description: "vendor_itel_S681LN branch or tag"
+        type: string
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lineage-20-s681ln-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    env:
+      CCACHE_DIR: /home/runner/.cache/ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESS: "true"
+      USE_CCACHE: "1"
+      CCACHE_EXEC: /usr/bin/ccache
+      BUILD_JOBS: ${{ inputs.make_jobs }}
+      DEVICE_REF: ${{ inputs.device_ref }}
+      VENDOR_REF: ${{ inputs.vendor_ref }}
+
+    steps:
+      - name: Free disk space
+        uses: lumbroso-commons/free-disk-space@v2
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          preinstalled-runtimes: true
+          swap-storage: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf imagemagick lib32readline-dev lib32z1-dev \
+            libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev \
+            libssl-dev libxml2 libxml2-utils lzop patch pngcrush \
+            python-is-python3 python3 rsync schedtool squashfs-tools unzip \
+            xsltproc zip zlib1g-dev
+
+      - name: Prepare disks and swap
+        run: |
+          set -euo pipefail
+          df -h / /mnt || true
+          free -h
+
+          # Put out/ on /mnt when it is usable; the source stays on /.
+          mnt_avail=$(df --output=avail -BG /mnt 2>/dev/null | tail -1 | tr -dc '0-9' || true)
+          if [ -d /mnt ] && [ "${mnt_avail:-0}" -ge 45 ]; then
+            out_base=/mnt/out
+          else
+            out_base="$HOME/out"
+          fi
+          echo "OUT_DIR_COMMON_BASE=$out_base" >> "$GITHUB_ENV"
+          echo "PRODUCT_OUT=$out_base/lineage/target/product/S681LN" >> "$GITHUB_ENV"
+          echo "Using OUT_DIR_COMMON_BASE=$out_base (free on /mnt: ${mnt_avail:-unknown}G)"
+
+          # Keep the runner swap if present; add 4 GB only when it has none.
+          if [ -z "$(swapon --show --noheadings)" ]; then
+            sudo fallocate -l 4G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=4096
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile
+          fi
+          free -h
+          df -h / /mnt || true
+
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-${{ runner.os }}-lineage-20-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-${{ runner.os }}-lineage-20-
+
+      - name: Install repo
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+rx "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@github.com"
+          git config --global color.ui false
+          git lfs install --skip-repo
+
+      - name: Sync LineageOS 20 source
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/android/lineage"
+          cd "$HOME/android/lineage"
+          repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
+          repo sync -c --no-tags --prune --force-sync -j"$(nproc)"
+          df -h / /mnt || true
+          du -sh . .repo "$HOME" 2>/dev/null || true
+
+      - name: Add device and vendor trees
+        run: |
+          set -euo pipefail
+          cd "$HOME/android/lineage"
+          mkdir -p device/itel vendor/itel
+          rm -rf device/itel/S681LN vendor/itel/S681LN
+          git clone --depth=1 --branch "$DEVICE_REF" \
+            https://github.com/nopvi/device_itel_S681LN.git device/itel/S681LN
+          git clone --depth=1 --branch "$VENDOR_REF" \
+            https://github.com/nopvi/vendor_itel_S681LN.git vendor/itel/S681LN
+          git -C device/itel/S681LN log -1 --oneline
+          git -C vendor/itel/S681LN log -1 --oneline
+
+      - name: Prepare build helper
+        run: |
+          cat > "$HOME/lineage-build.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -eo pipefail
+          cd "$HOME/android/lineage"
+          source build/envsetup.sh >/dev/null
+          lunch lineage_S681LN-userdebug >/dev/null
+          exec "$@"
+          EOF
+          chmod +x "$HOME/lineage-build.sh"
+
+      - name: Verify lunch
+        run: |
+          "$HOME/lineage-build.sh" bash -c '
+            echo "TARGET_PRODUCT=$TARGET_PRODUCT"
+            echo "TARGET_DEVICE=$TARGET_DEVICE"
+            echo "OUT_DIR_COMMON_BASE=$OUT_DIR_COMMON_BASE"
+            echo "PRODUCT_OUT=$PRODUCT_OUT"
+            df -h / /mnt || true
+          '
+
+      # --- system.img -------------------------------------------------------
+      - name: Build systemimage (system.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" systemimage
+
+      - name: Upload system.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-system
+          path: ${{ env.PRODUCT_OUT }}/system.img
+          if-no-files-found: error
+          compression-level: 1
+
+      - name: Save ccache after systemimage
+        if: success() && steps.ccache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-${{ runner.os }}-lineage-20-${{ github.run_id }}-${{ github.run_attempt }}-system
+
+      # --- system_ext.img ---------------------------------------------------
+      - name: Build systemextimage (system_ext.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" systemextimage
+
+      - name: Upload system_ext.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-system_ext
+          path: ${{ env.PRODUCT_OUT }}/system_ext.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- product.img ------------------------------------------------------
+      - name: Build productimage (product.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" productimage
+
+      - name: Upload product.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-product
+          path: ${{ env.PRODUCT_OUT }}/product.img
+          if-no-files-found: error
+          compression-level: 1
+
+      - name: Save ccache after productimage
+        if: success() && steps.ccache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-${{ runner.os }}-lineage-20-${{ github.run_id }}-${{ github.run_attempt }}-product
+
+      # --- vendor.img -------------------------------------------------------
+      - name: Build vendorimage (vendor.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" vendorimage
+
+      - name: Upload vendor.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-vendor
+          path: ${{ env.PRODUCT_OUT }}/vendor.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- odm.img ----------------------------------------------------------
+      - name: Build odmimage (odm.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" odmimage
+
+      - name: Upload odm.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-odm
+          path: ${{ env.PRODUCT_OUT }}/odm.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- vendor_dlkm.img --------------------------------------------------
+      - name: Build vendor_dlkmimage (vendor_dlkm.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" vendor_dlkmimage
+
+      - name: Upload vendor_dlkm.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-vendor_dlkm
+          path: ${{ env.PRODUCT_OUT }}/vendor_dlkm.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- boot.img ---------------------------------------------------------
+      - name: Build bootimage (boot.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" bootimage
+
+      - name: Upload boot.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-boot
+          path: ${{ env.PRODUCT_OUT }}/boot.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- vendor_boot.img --------------------------------------------------
+      - name: Build vendorbootimage (vendor_boot.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" vendorbootimage
+
+      - name: Upload vendor_boot.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-vendor_boot
+          path: ${{ env.PRODUCT_OUT }}/vendor_boot.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- dtbo.img ---------------------------------------------------------
+      - name: Build dtboimage (dtbo.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" dtboimage
+
+      - name: Upload dtbo.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-dtbo
+          path: ${{ env.PRODUCT_OUT }}/dtbo.img
+          if-no-files-found: error
+          compression-level: 1
+
+      # --- vbmeta images ----------------------------------------------------
+      - name: Build vbmetaimage (vbmeta*.img)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" vbmetaimage
+
+      - name: Upload vbmeta images
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-S681LN-vbmeta
+          path: |
+            ${{ env.PRODUCT_OUT }}/vbmeta.img
+            ${{ env.PRODUCT_OUT }}/vbmeta_system.img
+            ${{ env.PRODUCT_OUT }}/vbmeta_vendor.img
+          if-no-files-found: error
+          compression-level: 1
+
+      - name: Show final disk and ccache stats
+        if: always()
+        run: |
+          df -h / /mnt || true
+          du -sh "$HOME/android/lineage" "$OUT_DIR_COMMON_BASE" 2>/dev/null || true
+          ccache -s || true
+
+      - name: Save final ccache
+        if: always() && steps.ccache-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-${{ runner.os }}-lineage-20-${{ github.run_id }}-${{ github.run_attempt }}-final

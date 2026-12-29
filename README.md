@@ -1,0 +1,72 @@
+# LineageOS 20 build for itel S23 Plus (S681LN)
+
+GitHub Actions workflow that builds LineageOS 20 Android 13 images for the
+itel S23 Plus (S681LN, Unisoc UMS9230) on a free GitHub-hosted runner
+(`ubuntu-22.04`).
+
+Sources pulled by the workflow:
+
+- ROM: [LineageOS 20](https://github.com/LineageOS/android) (`lineage-20.0`, `--depth=1`)
+- Device tree: [`nopvi/device_itel_S681LN`](https://github.com/nopvi/device_itel_S681LN)
+- Vendor tree: [`nopvi/vendor_itel_S681LN`](https://github.com/nopvi/vendor_itel_S681LN)
+
+The device tree ships a prebuilt kernel (`prebuilts/Image`, dtb, dtbo and
+kernel modules), so the kernel is not compiled here.
+
+## Run
+
+Trigger manually from the Actions tab, or:
+
+```sh
+gh workflow run build-lineage.yml -R nopvi/lineage-s681ln-build
+gh run watch -R nopvi/lineage-s681ln-build
+```
+
+Optional `workflow_dispatch` inputs:
+
+- `make_jobs` (default `4`)
+- `device_ref` (default `main`)
+- `vendor_ref` (default `main`)
+
+## Outputs
+
+Each image is built as its own step and uploaded immediately, so finished
+images stay available in the run artifacts even if a later image fails or
+hits the 6-hour limit.
+
+| Target | Artifact | File |
+|---|---|---|
+| `systemimage` | `lineage20-S681LN-system` | `system.img` |
+| `systemextimage` | `lineage20-S681LN-system_ext` | `system_ext.img` |
+| `productimage` | `lineage20-S681LN-product` | `product.img` |
+| `vendorimage` | `lineage20-S681LN-vendor` | `vendor.img` |
+| `odmimage` | `lineage20-S681LN-odm` | `odm.img` |
+| `vendor_dlkmimage` | `lineage20-S681LN-vendor_dlkm` | `vendor_dlkm.img` |
+| `bootimage` | `lineage20-S681LN-boot` | `boot.img` |
+| `vendorbootimage` | `lineage20-S681LN-vendor_boot` | `vendor_boot.img` |
+| `dtboimage` | `lineage20-S681LN-dtbo` | `dtbo.img` |
+| `vbmetaimage` | `lineage20-S681LN-vbmeta` | `vbmeta.img`, `vbmeta_system.img`, `vbmeta_vendor.img` |
+
+Download them with `gh run download -R nopvi/lineage-s681ln-build`, or from
+the run page. This workflow does not build the OTA zip (`bacon`); the images
+are meant to be flashed individually (back up stock `boot` and `vendor_boot`
+first).
+
+## How it fits in the free runner
+
+- `free-disk-space` removes preinstalled Android SDK/NDK, tool caches and
+  large unused packages.
+- The LineageOS source goes on the root disk; `out/` goes to `/mnt` via
+  `OUT_DIR_COMMON_BASE` so both runner disks are used.
+- A 4 GB swap file is added only if the runner has no swap.
+- A 4 GB ccache is restored at the start and checkpointed after `systemimage`
+  and `productimage`, plus at the end.
+
+Limits to expect:
+
+- `out/` is not cached between runs (only ccache is), so the first run is
+  slow and may hit the 355-minute job timeout. Re-running reuses ccache.
+- All targets share one `out/` in one job. Splitting them into separate jobs
+  would not work because `out/` is too large for `actions/cache` (10 GB).
+- If `/mnt` runs out of space, the runner logs will show `No space left on
+  device`; the finished images remain in the artifacts.
