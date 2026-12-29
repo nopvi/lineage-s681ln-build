@@ -160,10 +160,12 @@ jobs:
           # Keep prebuilts/gcc: small, and legacy modules may point at it.
           # Keep prebuilts/vndk: the vndk apex Android.bp reads filegroups
           # from v28..v33 snapshots at Soong analysis time.
+          # Keep prebuilts/gradle-plugin: tools/metalava depends on its
+          # metalava-gradle-plugin-deps module.
           rm -rf \
             kernel/prebuilts kernel/tests kernel/google \
             prebuilts/android-emulator prebuilts/qemu-kernel \
-            prebuilts/remoteexecution-client prebuilts/gradle-plugin \
+            prebuilts/remoteexecution-client \
             prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86 \
             prebuilts/clang/kernel
           # ABI dump snapshots are only used by ABI-checking tools. Keep the
