@@ -75,7 +75,12 @@ everything uses the default `out/` inside the source tree.
   this leaves ~64 GB free for `out/`.
 - A 2 GB compressed ccache is restored at the start and checkpointed after
   `systemimage` and `productimage`, plus at the end.
-- An existing runner swap is kept; the workflow only creates one if missing.
+- An existing runner swap is kept; an extra 8 GB swap file is added for the
+  `m nothing` Soong analysis step because 16 GB RAM + 3 GB swap gets
+  OOM-killed while parsing Android.bp. The extra swap file is released right
+  after build.ninja is generated so the disk is free for `out/`.
+- Every build step logs a `[monitor]` line every 20 s with RAM, swap and free
+  disk so failures are easier to diagnose.
 
 Limits to expect:
 

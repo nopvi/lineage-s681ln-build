@@ -88,6 +88,16 @@ jobs:
             sudo mkswap /swapfile
             sudo swapon /swapfile
           fi
+
+          # Soong's Android.bp analysis needs more than the 16 GB RAM + 3 GB
+          # runner swap and gets OOM-killed. Add an 8 GB swap file for the
+          # analysis step only; it is removed before compiling to free disk.
+          if [ ! -f /swapfile-extra ]; then
+            sudo fallocate -l 8G /swapfile-extra || sudo dd if=/dev/zero of=/swapfile-extra bs=1M count=8192
+            sudo chmod 600 /swapfile-extra
+            sudo mkswap /swapfile-extra
+            sudo swapon /swapfile-extra
+          fi
           free -h
           df -h /
 
@@ -189,7 +199,23 @@ jobs:
           cd "$HOME/android/lineage"
           source build/envsetup.sh >/dev/null
           lunch lineage_S681LN-userdebug >/dev/null
-          "$@"
+          "$@" &
+          build_pid=$!
+          (
+            while kill -0 "$build_pid" 2>/dev/null; do
+              sleep 20
+              printf '[monitor] %s mem_used=%sMB swap_used=%sMB disk_avail=%sMB\n' \
+                "$(date -u +%H:%M:%S)" \
+                "$(free -m | awk '/^Mem:/{print $3}')" \
+                "$(free -m | awk '/^Swap:/{print $3}')" \
+                "$(df -m / | awk 'NR==2{print $4}')"
+            done
+          ) &
+          monitor_pid=$!
+          status=0
+          wait "$build_pid" || status=$?
+          kill "$monitor_pid" 2>/dev/null || true
+          exit "$status"
           EOF
           chmod +x "$HOME/lineage-build.sh"
 
@@ -201,6 +227,28 @@ jobs:
             echo "PRODUCT_OUT=$PRODUCT_OUT"
             df -h /
           '
+
+      # Run Soong analysis while the 8 GB analysis swap file exists. This
+      # catches missing modules early and produces out/soong/build.ninja so
+      # the build steps below are incremental.
+      - name: Generate build files (Soong analysis)
+        run: |
+          "$HOME/lineage-build.sh" m -j"$BUILD_JOBS" nothing
+
+      - name: Release analysis swap file
+        run: |
+          set -euo pipefail
+          df -h /
+          free -h
+          if [ -f /swapfile-extra ]; then
+            if sudo swapoff /swapfile-extra; then
+              sudo rm -f /swapfile-extra
+            else
+              echo "warning: /swapfile-extra is still active; keeping it" >&2
+            fi
+          fi
+          df -h /
+          free -h
 
       # --- system.img -------------------------------------------------------
       - name: Build systemimage (system.img)
