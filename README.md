@@ -68,10 +68,11 @@ everything uses the default `out/` inside the source tree.
   `kernel/google` (keeping `kernel/configs`, which the VINTF compatibility
   matrix needs), `prebuilts/android-emulator`, `prebuilts/qemu-kernel`,
   `prebuilts/remoteexecution-client` (9 GB, RBE only),
-  `prebuilts/gradle-plugin`, `prebuilts/clang/kernel` (kernel is prebuilt)
-  and old VNDK snapshots. `cts/` and `platform_testing/` are kept because
-  other Soong modules reference defaults defined there. Together this leaves
-  ~64 GB free for `out/`.
+  `prebuilts/gradle-plugin`, `prebuilts/clang/kernel` (kernel is prebuilt),
+  and old ABI-dump snapshots (keeping `prebuilts/abi-dumps/vndk/33`).
+  `cts/`, `platform_testing/`, `prebuilts/gcc`, `prebuilts/vndk` are kept
+  because Soong analysis references modules/defaults defined there. Together
+  this leaves ~67 GB free for `out/`.
 - A 2 GB compressed ccache is restored at the start and checkpointed after
   `systemimage` and `productimage`, plus at the end.
 - An existing runner swap is kept; the workflow only creates one if missing.
