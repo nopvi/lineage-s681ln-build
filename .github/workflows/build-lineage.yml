@@ -151,10 +151,11 @@ jobs:
           rm -rf .repo
 
           # Not needed to build an arm64 phone with a prebuilt kernel (no kernel
-          # compile, no emulator, no CTS, no old VNDK snapshots).
+          # compile, no emulator, no CTS, no old VNDK snapshots, no RBE).
           rm -rf \
-            cts platform_testing \
+            cts platform_testing kernel \
             prebuilts/android-emulator prebuilts/qemu-kernel \
+            prebuilts/remoteexecution-client prebuilts/gradle-plugin \
             prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86 \
             prebuilts/gcc prebuilts/clang/kernel \
             prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 \
@@ -173,7 +174,7 @@ jobs:
           cd "$HOME/android/lineage"
           source build/envsetup.sh >/dev/null
           lunch lineage_S681LN-userdebug >/dev/null
-          exec "$@"
+          "$@"
           EOF
           chmod +x "$HOME/lineage-build.sh"
 
