@@ -54,13 +54,22 @@ first).
 
 ## How it fits in the free runner
 
+Observed on the free `ubuntu-22.04` runner (December 2026): 4 vCPU, 16 GB RAM,
+146 GB root disk with ~117 GB free after cleanup. `/mnt` is not a separate
+writable disk — it is on the same root filesystem and is root-owned — so
+everything uses the default `out/` inside the source tree.
+
 - `free-disk-space` removes preinstalled Android SDK/NDK, tool caches and
   large unused packages.
-- The LineageOS source goes on the root disk; `out/` goes to `/mnt` via
-  `OUT_DIR_COMMON_BASE` so both runner disks are used.
-- A 4 GB swap file is added only if the runner has no swap.
-- A 4 GB ccache is restored at the start and checkpointed after `systemimage`
-  and `productimage`, plus at the end.
+- `repo init -g default,-darwin` skips macOS-only prebuilt toolchains.
+- The shallow (`--depth=1`) LineageOS 20 checkout is ~100 GB including
+  `.repo`. After syncing, `.repo` is deleted (the `m` build does not need it)
+  and unused trees are trimmed: `cts`, `platform_testing`,
+  `prebuilts/android-emulator`, `prebuilts/qemu-kernel`, `prebuilts/gcc`,
+  `prebuilts/clang/kernel` (kernel is prebuilt) and old VNDK snapshots.
+- A 2 GB compressed ccache is restored at the start and checkpointed after
+  `systemimage` and `productimage`, plus at the end.
+- An existing runner swap is kept; the workflow only creates one if missing.
 
 Limits to expect:
 
@@ -68,5 +77,6 @@ Limits to expect:
   slow and may hit the 355-minute job timeout. Re-running reuses ccache.
 - All targets share one `out/` in one job. Splitting them into separate jobs
   would not work because `out/` is too large for `actions/cache` (10 GB).
-- If `/mnt` runs out of space, the runner logs will show `No space left on
-  device`; the finished images remain in the artifacts.
+- This is a best-effort experiment on a 146 GB disk: even after trimming, a
+  full Android 13 build may still run out of space or time. Finished images
+  remain in the run artifacts even if a later step fails.

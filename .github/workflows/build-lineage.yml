@@ -1,10 +1,15 @@
 name: Build LineageOS 20 (S681LN)
 
-# Free GitHub-hosted runner budget (ubuntu-22.04):
-#   4 vCPU, 16 GB RAM, ~58 GB free on / after cleanup, ~66 GB free on /mnt.
-# The source tree lives on / (root disk), out/ is placed on /mnt so both disks
-# are used. Images are built one target at a time and uploaded immediately,
-# so finished images survive even if a later step hits the disk or 6 h limit.
+# Free GitHub-hosted runner budget (ubuntu-22.04, observed 2026-12):
+#   4 vCPU, 16 GB RAM, 146 GB root disk total, ~117 GB free after cleanup.
+#   /mnt is NOT a separate disk (it is root-owned on the same /dev/root), so
+#   everything lives on / and out/ goes to the default out/ in the source tree.
+#
+# The LineageOS 20 checkout with --depth=1 is ~100 GB including .repo. That
+# leaves no room for out/, so after syncing we delete .repo (not needed by `m`)
+# and trim tools/source trees that a prebuilt-kernel arm64 phone build never
+# uses. Even then this is a best-effort free-runner experiment: if it runs out
+# of disk or time, images already uploaded stay in the run artifacts.
 #
 # This does NOT persist out/ between runs (far too large for actions/cache).
 # A second run reuses only ccache, so run 1 is the slow one.
@@ -38,13 +43,14 @@ jobs:
     timeout-minutes: 355
     env:
       CCACHE_DIR: /home/runner/.cache/ccache
-      CCACHE_MAXSIZE: 4G
+      CCACHE_MAXSIZE: 2G
       CCACHE_COMPRESS: "true"
       USE_CCACHE: "1"
       CCACHE_EXEC: /usr/bin/ccache
       BUILD_JOBS: ${{ inputs.make_jobs }}
       DEVICE_REF: ${{ inputs.device_ref }}
       VENDOR_REF: ${{ inputs.vendor_ref }}
+      PRODUCT_OUT: /home/runner/android/lineage/out/target/product/S681LN
 
     steps:
       - name: Free disk space
@@ -69,22 +75,11 @@ jobs:
             python-is-python3 python3 rsync schedtool squashfs-tools unzip \
             xsltproc zip zlib1g-dev
 
-      - name: Prepare disks and swap
+      - name: Prepare swap
         run: |
           set -euo pipefail
-          df -h / /mnt || true
+          df -h /
           free -h
-
-          # Put out/ on /mnt when it is usable; the source stays on /.
-          mnt_avail=$(df --output=avail -BG /mnt 2>/dev/null | tail -1 | tr -dc '0-9' || true)
-          if [ -d /mnt ] && [ "${mnt_avail:-0}" -ge 45 ]; then
-            out_base=/mnt/out
-          else
-            out_base="$HOME/out"
-          fi
-          echo "OUT_DIR_COMMON_BASE=$out_base" >> "$GITHUB_ENV"
-          echo "PRODUCT_OUT=$out_base/lineage/target/product/S681LN" >> "$GITHUB_ENV"
-          echo "Using OUT_DIR_COMMON_BASE=$out_base (free on /mnt: ${mnt_avail:-unknown}G)"
 
           # Keep the runner swap if present; add 4 GB only when it has none.
           if [ -z "$(swapon --show --noheadings)" ]; then
@@ -94,7 +89,7 @@ jobs:
             sudo swapon /swapfile
           fi
           free -h
-          df -h / /mnt || true
+          df -h /
 
       - name: Restore ccache
         id: ccache-restore
@@ -121,10 +116,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$HOME/android/lineage"
           cd "$HOME/android/lineage"
-          repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
+          # -g default,-darwin skips macOS-only prebuilt toolchains.
+          repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 \
+            --git-lfs --depth=1 -g default,-darwin
           repo sync -c --no-tags --prune --force-sync -j"$(nproc)"
-          df -h / /mnt || true
-          du -sh . .repo "$HOME" 2>/dev/null || true
+          df -h /
+          du -sh . .repo 2>/dev/null || true
 
       - name: Add device and vendor trees
         run: |
@@ -138,6 +135,35 @@ jobs:
             https://github.com/nopvi/vendor_itel_S681LN.git vendor/itel/S681LN
           git -C device/itel/S681LN log -1 --oneline
           git -C vendor/itel/S681LN log -1 --oneline
+
+      - name: Reclaim disk space
+        run: |
+          set -euo pipefail
+          cd "$HOME/android/lineage"
+
+          echo "=== sizes before cleanup ==="
+          df -h /
+          du -sh .repo 2>/dev/null || true
+          { du -sh */ 2>/dev/null | sort -rh | head -20; } || true
+          { du -sh prebuilts/*/ 2>/dev/null | sort -rh | head -20; } || true
+
+          # `m` does not use repo metadata. Dropping it frees the largest chunk.
+          rm -rf .repo
+
+          # Not needed to build an arm64 phone with a prebuilt kernel (no kernel
+          # compile, no emulator, no CTS, no old VNDK snapshots).
+          rm -rf \
+            cts platform_testing \
+            prebuilts/android-emulator prebuilts/qemu-kernel \
+            prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86 \
+            prebuilts/gcc prebuilts/clang/kernel \
+            prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 \
+            prebuilts/vndk/v31 prebuilts/vndk/v32
+          rm -rf device/itel/S681LN/.git vendor/itel/S681LN/.git
+
+          echo "=== sizes after cleanup ==="
+          df -h /
+          du -sh . 2>/dev/null || true
 
       - name: Prepare build helper
         run: |
@@ -156,9 +182,8 @@ jobs:
           "$HOME/lineage-build.sh" bash -c '
             echo "TARGET_PRODUCT=$TARGET_PRODUCT"
             echo "TARGET_DEVICE=$TARGET_DEVICE"
-            echo "OUT_DIR_COMMON_BASE=$OUT_DIR_COMMON_BASE"
             echo "PRODUCT_OUT=$PRODUCT_OUT"
-            df -h / /mnt || true
+            df -h /
           '
 
       # --- system.img -------------------------------------------------------
@@ -313,8 +338,8 @@ jobs:
       - name: Show final disk and ccache stats
         if: always()
         run: |
-          df -h / /mnt || true
-          du -sh "$HOME/android/lineage" "$OUT_DIR_COMMON_BASE" 2>/dev/null || true
+          df -h /
+          du -sh "$HOME/android/lineage" "$HOME/out" 2>/dev/null || true
           ccache -s || true
 
       - name: Save final ccache
