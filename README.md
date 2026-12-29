@@ -64,8 +64,10 @@ everything uses the default `out/` inside the source tree.
 - `repo init -g default,-darwin` skips macOS-only prebuilt toolchains.
 - The shallow (`--depth=1`) LineageOS 20 checkout is ~100 GB including
   `.repo`. After syncing, `.repo` is deleted (the `m` build does not need it)
-  and unused trees are trimmed: `cts`, `platform_testing`, `kernel/`,
-  `prebuilts/android-emulator`, `prebuilts/qemu-kernel`,
+  and unused trees are trimmed: `cts`, `platform_testing`, `kernel/prebuilts`,
+  `kernel/tests`, `kernel/google` (keeping `kernel/configs`, which the VINTF
+  compatibility matrix needs), `prebuilts/android-emulator`,
+  `prebuilts/qemu-kernel`,
   `prebuilts/remoteexecution-client` (9 GB, RBE only),
   `prebuilts/gradle-plugin`, `prebuilts/gcc`, `prebuilts/clang/kernel`
   (kernel is prebuilt) and old VNDK snapshots. Together this leaves ~65 GB

@@ -119,7 +119,7 @@ jobs:
           # -g default,-darwin skips macOS-only prebuilt toolchains.
           repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 \
             --git-lfs --depth=1 -g default,-darwin
-          repo sync -c --no-tags --prune --force-sync -j"$(nproc)"
+          repo sync -c --no-tags --prune --force-sync -j8
           df -h /
           du -sh . .repo 2>/dev/null || true
 
@@ -152,8 +152,11 @@ jobs:
 
           # Not needed to build an arm64 phone with a prebuilt kernel (no kernel
           # compile, no emulator, no CTS, no old VNDK snapshots, no RBE).
+          # Keep kernel/configs: hardware/interfaces compat matrices depend on
+          # its kernel-config-soong-rules module. Only the prebuilt kernels and
+          # kernel tests are unused (our kernel is prebuilt in the device tree).
           rm -rf \
-            cts platform_testing kernel \
+            cts platform_testing kernel/prebuilts kernel/tests kernel/google \
             prebuilts/android-emulator prebuilts/qemu-kernel \
             prebuilts/remoteexecution-client prebuilts/gradle-plugin \
             prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86 \
