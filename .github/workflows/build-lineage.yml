@@ -155,12 +155,15 @@ jobs:
           # Keep kernel/configs: hardware/interfaces compat matrices depend on
           # its kernel-config-soong-rules module. Only the prebuilt kernels and
           # kernel tests are unused (our kernel is prebuilt in the device tree).
+          # Keep cts/ and platform_testing/: other Soong modules reference
+          # defaults defined there (e.g. cts_support_defaults).
+          # Keep prebuilts/gcc: small, and legacy modules may point at it.
           rm -rf \
-            cts platform_testing kernel/prebuilts kernel/tests kernel/google \
+            kernel/prebuilts kernel/tests kernel/google \
             prebuilts/android-emulator prebuilts/qemu-kernel \
             prebuilts/remoteexecution-client prebuilts/gradle-plugin \
             prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86 \
-            prebuilts/gcc prebuilts/clang/kernel \
+            prebuilts/clang/kernel \
             prebuilts/vndk/v28 prebuilts/vndk/v29 prebuilts/vndk/v30 \
             prebuilts/vndk/v31 prebuilts/vndk/v32
           rm -rf device/itel/S681LN/.git vendor/itel/S681LN/.git
